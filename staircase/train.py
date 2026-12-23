@@ -28,7 +28,7 @@ from . import optimizers
 from .boolean import Boolean
 from .copying import Copying
 from .directions import Track, components
-from .model import Transformer, freeze
+from .model import PARTS, Transformer, freeze, weaken
 from .runs import RUNS, SAVED, SETS
 
 
@@ -42,6 +42,32 @@ def add_noise(model, size, seed):
                 p.add_(torch.randn(p.shape, generator=g).to(p.device) * (size * sd))
 
 
+def hold(model, run, step):
+    """Remove the gradients of the attention weights that this step leaves unchanged."""
+    whole = step < run.start or run.stop and step >= run.stop or run.reset and step >= run.reset
+    for layer in model.blocks if whole or run.frozen in PARTS else ():
+        qkv, proj, values = layer.qkv.weight, layer.proj.weight, 2 * layer.qkv.in_features
+        if whole:
+            qkv.grad = proj.grad = None
+        elif run.frozen == "pattern":
+            qkv.grad[:values] = 0
+        elif run.frozen == "content":
+            qkv.grad[values:] = 0
+            proj.grad = None
+        else:
+            n = 3 * qkv.shape[1] // layer.heads
+            qkv.grad.view(3, -1, qkv.shape[1])[:, :n] = 0
+            proj.grad[:, :n] = 0
+
+
+WARM_UP = 200
+
+
+def rate_factor(run, step):
+    """Learning rate at a step relative to the full rate."""
+    return min(1.0, (step + 1) / WARM_UP) * 0.5 * (1 + math.cos(math.pi * step / run.steps)) if run.schedule == "cosine" else 1.0
+
+
 def train(run, device="cuda", weights=None):
     """Yield the settings, the record of every evaluation and the run time."""
     torch.manual_seed(run.seed)
@@ -49,13 +75,22 @@ def train(run, device="cuda", weights=None):
     model = Transformer(task.vocabulary, task.length, run.width, run.layers).to(device)
     if run.noise:
         add_noise(model, run.noise, 1_000_003 * run.repeat + run.seed)
+    if run.qk_scale != 1:
+        for layer in model.blocks:
+            layer.qkv.weight.data[: 2 * run.width] *= run.qk_scale
+    if run.weak != 1:
+        weaken(model, task.positions[4][0], run.weak)
     freeze(model, run.frozen)
+    attention = [w for layer in model.blocks for w in (layer.qkv.weight, layer.proj.weight)]
+    initial = [w.detach().clone() for w in attention]
     size = Counter()
     for p in model.parameters():
         size[p.requires_grad] += p.numel()
-    yield {"run": asdict(run), "trained": size[True], "fixed": size[False]}
+    part = round(PARTS.get(run.frozen, 0) * sum(w.numel() for w in attention))
+    yield {"run": asdict(run), "trained": size[True] - part, "fixed": size[False] + part}
 
     steps = optimizers.build(model, run)
+    rates = [(group, group["lr"]) for o in steps for group in o.param_groups]
     track = Track(model) if run.directions else None
     start = time.time()
     for step in range(run.steps + 1):
@@ -67,10 +102,17 @@ def train(run, device="cuda", weights=None):
                 torch.save(model.state_dict(), weights / f"{step}.pt")
             if step == run.steps or not math.isfinite(record.get("mse", 0.0)):
                 break
+        if run.reset and step == run.reset:
+            for w, first in zip(attention, initial):
+                w.data.copy_(first)
+        if run.schedule != "constant":
+            for group, rate in rates:
+                group["lr"] = rate * rate_factor(run, step)
         loss = task.loss(model, step)
         for o in steps:
             o.zero_grad(set_to_none=True)
         loss.backward()
+        hold(model, run, step)
         for o in steps:
             o.step()
     yield {"seconds": time.time() - start, **({"components": components(track.trajectory)} if track else {})}

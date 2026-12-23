@@ -2,7 +2,7 @@
 
 A  rows are targets, drawn by the weight of each degree; columns are optimizers. Each map stacks the degrees as in
    the order figure; colour is the correlation divided by its value at a perfect fit (1 = fully learned)
-B  rank correlation between half-learning time and degree. A term that a run never learns has a half-time that only
+B  rank correlation between half-learning time and degree. A term that a run never learns has a half-learning time that only
    reflects noise (often step 0), so runs that learned every term are filled and carry the mean, the others are open
 """
 
@@ -120,6 +120,6 @@ def draw(src):
     for q in range(3):
         st.text(fig, left + q * (w + gap) + w / 2, H - 0.035, "Training step", ha="center")
     st.text(fig, xr + wr / 2, H - 0.035, "Spearman ρ", ha="center")
-    st.table("10A", [r for f, name, a in FAMILY for o in OPTS for r in st.long(T[f][o], sorted(a), target=name.lower(), optimizer=o)])
-    st.table("10B", index)
-    st.save(fig, "10")
+    st.table("11A", [r for f, name, a in FAMILY for o in OPTS for r in st.long(T[f][o], sorted(a), target=name.lower(), optimizer=o)])
+    st.table("11B", index)
+    st.save(fig, "11")

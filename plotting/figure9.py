@@ -83,10 +83,10 @@ def draw(src):
     for i, L in enumerate((16, 24, 32)):
         st.text(fig, left - 0.06, y2 + i * (hC + vC) + hC / 2 + 0.042, f"{L} bits", st.FS_TICK, ha="right")
     ks = (1, 2, 3, 4)
-    st.table("8A", [r for l, bits, c in cells for o in PAIR for r in st.long(c[o], ks, True, bits=bits, layers=l, optimizer=o)])
-    st.table("8B", [r for d in ws for r in st.long(src.width[d], ks, True, width=d)])
+    st.table("9A", [r for l, bits, c in cells for o in PAIR for r in st.long(c[o], ks, True, bits=bits, layers=l, optimizer=o)])
+    st.table("9B", [r for d in ws for r in st.long(src.width[d], ks, True, width=d)])
     st.table(
-        "8C",
+        "9C",
         [
             r
             for (L, d), c in src.grid.items()
@@ -94,4 +94,4 @@ def draw(src):
             for r in st.long(v, (4,), True, bits=L, width=d, layers=l, optimizer=o)
         ],
     )
-    st.save(fig, "8")
+    st.save(fig, "9")

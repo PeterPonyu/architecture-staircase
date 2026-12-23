@@ -7,6 +7,6 @@ authors:
     family-names: Fu
     orcid: "https://orcid.org/0009-0001-8329-0108"
 license: MIT
-version: 2.0.0
-doi: 10.5281/zenodo.25530063
+version: 2.1.0
+doi: 10.5281/zenodo.25557258
 repository-code: "https://github.com/PeterPonyu/architecture-staircase"

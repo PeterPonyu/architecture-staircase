@@ -1,10 +1,10 @@
 {
   "title": "Freezing and ablation in small transformers",
-  "description": "Code for the article \"Whether training attention helps or hinders learning depends on the optimizer: a freezing and ablation study of small transformers\". It trains small transformers with and without frozen attention or MLP blocks, replaces the output of single blocks in trained networks, and makes the figures and tables of the article.",
+  "description": "Code for the article \"Whether training attention helps or hinders learning depends on the optimizer: a freezing and ablation study of small transformers\". It trains small transformers with and without frozen attention or MLP blocks, replaces the output of single blocks in trained networks, and draws the figures from the results.",
   "upload_type": "software",
   "access_right": "open",
   "license": "MIT",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "creators": [
     {
       "name": "Fu, Zeyu",

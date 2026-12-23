@@ -1,8 +1,8 @@
 """Figure style. Every size is the printed size: the text block is 5.74 in wide.
 
 Hue names the optimizer (AdamW blue, Muon green, SGDM amber) and shade gives the value: in every map a darker
-cell is a higher correlation, and the three scales have the same lightness at the same value. Degrees run from
-gold to plum, blocks are slate, and frozen blocks are icy with a snowflake. Text is black, or white on a dark fill.
+cell is a higher correlation, and the three scales have the same lightness at the same value. The degrees have
+four other hues, from gold to plum, blocks are slate, and frozen blocks are icy with a snowflake. Text is black, or white on a dark fill.
 
 Panels are placed in inches from the top left corner, so neighbouring panels share their edges exactly.
 """
@@ -21,7 +21,7 @@ from matplotlib.colors import LinearSegmentedColormap, Normalize, to_hex, to_rgb
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 
-OUT = Path("output")  # set by figures.py
+OUT = Path("output")  # set by __main__.py
 
 W = 5.74  # printed width, inches
 FS, FS_TICK, FS_CELL, FS_TITLE, FS_LETTER = 9.0, 8.5, 8.0, 9.5, 12.0
@@ -33,7 +33,7 @@ AXIS, GRID = "#8f8f8f", "#e4e5e8"
 UNUSED, BAND = "#e8eaee", "#f4f5f8"  # idle inputs, bands behind alternate rows
 TRAINED = "#667085"  # blocks that train
 ICE_LIGHT, ICE_DARK = "#e6f6fa", "#2b8ba6"
-DEG = {1: "#efb03a", 2: "#e67d4b", 3: "#c2436a", 4: "#672b72", 5: "#2c1a46"}
+DEG = {1: "#e2b714", 2: "#ef7480", 3: "#b03f86", 4: "#552b73"}
 
 MARK = {"adamw": "o", "muon": "^", "sgdm": "s"}
 NAME = {"adamw": "AdamW", "muon": "Muon", "sgdm": "SGDM"}
@@ -289,9 +289,8 @@ def tiles(ax, opt, runs, degrees, gap=0.7):
     M = np.array([[abs(r.rho[k][-1]) if r.finite else 0.0 for r in runs] for k in degrees])
     ax.imshow(M, aspect="auto", cmap=LEARNED[opt], norm=NORM, interpolation="nearest", extent=(0, len(runs), len(degrees), 0))
     ax.set(xlim=(0, len(runs)), ylim=(len(degrees), 0), xticks=[], yticks=[])
-    lw = gap if len(runs) <= 16 else 0.35 if len(runs) <= 30 else 0.0
-    if lw:
-        ruled(ax, xs=range(1, len(runs)), lw=lw)
+    if len(runs) <= 16:
+        ruled(ax, xs=range(1, len(runs)), lw=gap)
     ruled(ax, ys=range(1, len(degrees)), lw=0.9)
     for s in ax.spines.values():
         s.set_visible(False)

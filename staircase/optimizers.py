@@ -19,21 +19,25 @@ def orthogonalize(g, steps=5):
 
 
 class Muon(torch.optim.Optimizer):
-    """Muon (Jordan et al., 2024) for matrices: Nesterov momentum, then orthogonalization of the update."""
+    """Muon (Jordan et al., 2024) for matrices: Nesterov momentum, then orthogonalization of the update. Weight decay is separate from the update."""
 
-    def __init__(self, params, lr, momentum=0.95):
-        super().__init__(params, {"lr": lr, "momentum": momentum})
+    def __init__(self, params, lr, momentum=0.95, decay=0.0):
+        super().__init__(params, {"lr": lr, "momentum": momentum, "decay": decay})
 
     @torch.no_grad()
     def step(self):
         for group in self.param_groups:
             for p in group["params"]:
+                if p.grad is None:
+                    continue
                 g, state = p.grad, self.state[p]
                 if "momentum" not in state:
                     state["momentum"] = torch.zeros_like(g)
                 m = state["momentum"].mul_(group["momentum"]).add_(g)
                 update = orthogonalize(g.add(m, alpha=group["momentum"]))
                 scale = max(1.0, g.size(0) / g.size(1)) ** 0.5
+                if group["decay"]:
+                    p.mul_(1 - group["lr"] * group["decay"])
                 p.add_(update.to(p.dtype), alpha=-group["lr"] * scale)
 
 
@@ -52,8 +56,8 @@ def build(model, run):
             how = run.attention_optimizer, run.attention_rate
         groups.setdefault(how, []).append(p)
     make = {
-        "adamw": lambda weights, rate: torch.optim.AdamW(weights, lr=rate, betas=(0.9, 0.98), weight_decay=0.0),
-        "muon": Muon,
+        "adamw": lambda weights, rate: torch.optim.AdamW(weights, lr=rate, betas=(0.9, 0.98), weight_decay=run.decay),
+        "muon": lambda weights, rate: Muon(weights, rate, decay=run.decay),
         "sgdm": lambda weights, rate: torch.optim.SGD(weights, lr=rate, momentum=0.95, nesterov=True),
     }
     return [make[name](weights, rate) for (name, rate), weights in groups.items()]

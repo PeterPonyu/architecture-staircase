@@ -221,8 +221,8 @@ def draw(src):
                         {"optimizer": o, "seed": r.seed, "step": s, "removed": c or "none", "degree": k, "correlation": abs(v)}
                         for k, v in enumerate(AN.readout(abl[r.id], s, kind, c, D), 1)
                     ]
-    st.table("6A", out)
-    st.table("6BD", effects)
-    st.table("6C", over)
-    st.table("6E", rows)
-    st.save(fig, "6")
+    st.table("7A", out)
+    st.table("7BD", effects)
+    st.table("7C", over)
+    st.table("7E", rows)
+    st.save(fig, "7")

@@ -12,9 +12,9 @@ from scipy import stats
 
 from analysis import collect, statistics
 from analysis.data import OPTS, Run, Runs
-from staircase import ablation, runs, train
+from staircase import ablation, inside, runs, train
 from staircase.boolean import Boolean, pearson, term
-from staircase.model import Transformer, block_matrices, freeze
+from staircase.model import Transformer, block_matrices, freeze, weaken
 from staircase.optimizers import orthogonalize
 
 BY_NAME = {r.name: r for r in runs.RUNS}
@@ -150,3 +150,148 @@ def test_from_training_to_tables(tmp_path, monkeypatch):
     collect.main(tmp_path, tmp_path / "data")
     data = Runs(tmp_path / "data")
     assert [r.id for r in data.core["muon"]["none"]] == [boolean.name] and data.subspace[0]["steps"].tolist() == [100, 200]
+
+
+def test_attention_can_be_trained_in_part(monkeypatch):
+    """Holding all attention weights during the whole run equals freezing; otherwise only the chosen weights keep their values."""
+    monkeypatch.setattr("staircase.boolean.EVALUATION", 512)
+    logs = lambda run: list(train.train(run, "cpu"))[1:-1]  # noqa: E731
+    for o in ("adamw", "muon"):
+        usual, frozen = small(f"main_{o}_s15"), small(f"main_{o}_attention_s15")
+        assert logs(replace(usual, start=101)) == logs(frozen) != logs(usual) == logs(replace(usual, stop=100))
+        late, short, back = (logs(replace(usual, **{k: 50})) for k in ("start", "stop", "reset"))
+        assert late[:2] == logs(frozen)[:2] and short[:2] == logs(usual)[:2] == back[:2]
+        assert late[2] != logs(frozen)[2] and short[2] != logs(usual)[2] != back[2] != short[2]
+
+
+@pytest.mark.parametrize("optimizer", ["adamw", "muon"])
+@pytest.mark.parametrize("part", ["pattern", "content"])
+def test_frozen_part_of_attention(part, optimizer, monkeypatch):
+    seen = []
+    monkeypatch.setattr(train, "Transformer", lambda *a, **k: seen.append(Transformer(*a, **k)) or seen[-1])
+    run = small(f"main_{optimizer}_s15", frozen=part)
+    list(train.train(run, "cpu"))
+    torch.manual_seed(run.seed)
+    first = Transformer(3, 17, run.width, run.layers)
+    for a, b in zip(first.blocks, seen[0].blocks):
+        qk = 2 * run.width
+        same = [torch.equal(x, y) for x, y in ((a.qkv.weight[:qk], b.qkv.weight[:qk]), (a.qkv.weight[qk:], b.qkv.weight[qk:]), (a.proj.weight, b.proj.weight))]
+        assert same == ([True, False, False] if part == "pattern" else [False, True, True])
+
+
+def test_shares_and_attention(monkeypatch):
+    """The attention weights reproduce the output of the block, and the shares of a sum over the bits are known."""
+    monkeypatch.setattr("staircase.boolean.EVALUATION", 2048)
+    task = Boolean(small("main_muon_s15"), "cpu")
+    torch.manual_seed(1)
+    model = Transformer(3, 17, 16, 2)
+    layer, x = model.blocks[0], torch.randn(3, 17, 16)
+    a = inside.attention(layer, x)
+    v = layer.qkv(layer.ln1(x))[..., 32:].view(3, 17, 4, 4)
+    out = layer.proj(torch.einsum("bht,bthd->bhd", a, v).reshape(3, 16))
+    seen = []
+    with ablation.hooks([layer.proj], lambda m, _, y: seen.append(y)):
+        layer(x)
+    assert torch.allclose(out, seen[0][:, -1], atol=1e-6)
+    size = torch.arange(1.0, 17)
+
+    class Sum(torch.nn.Module):
+        """A network whose state is the sum of the bits, each in its own direction."""
+
+        def __init__(self):
+            super().__init__()
+            self.blocks = model.blocks
+
+        def forward(self, tokens):
+            for j, b in enumerate(self.blocks):
+                state = torch.zeros(len(tokens), 17, 16)
+                b(state)
+                state[:, -1] = (2.0 * tokens[:, :16] - 1) * size**j
+                b.ln2(state)
+
+    shares, _ = inside.look(Sum(), task)
+    for j, share in enumerate(shares):
+        assert share == pytest.approx((size ** (2 * j) / (size ** (2 * j)).sum()).tolist(), rel=0.05)
+
+
+def test_learning_rate_schedule():
+    run = small("main_adamw_s15", schedule="cosine")
+    f = [train.rate_factor(replace(run, steps=4000), s) for s in range(4000)]
+    assert f[0] == 1 / 200 and max(f) > 0.99 and f[2000] == pytest.approx(0.5) and f[-1] < 1e-6
+
+
+@pytest.mark.parametrize("optimizer", ["adamw", "muon", "sgdm"])
+def test_frozen_heads(optimizer, monkeypatch):
+    seen = []
+    monkeypatch.setattr(train, "Transformer", lambda *a, **k: seen.append(Transformer(*a, **k)) or seen[-1])
+    run = small(f"{'sgdm' if optimizer == 'sgdm' else 'main'}_{optimizer}_s15", frozen="heads3")
+    list(train.train(run, "cpu"))
+    torch.manual_seed(run.seed)
+    first = Transformer(3, 17, run.width, run.layers)
+    for a, b in zip(first.blocks, seen[0].blocks):
+        n, w = 3 * run.width // a.heads, run.width
+        same = (a.qkv.weight == b.qkv.weight).view(3, w, w)
+        assert same[:, :n].all() and same[:, n:].float().mean() < 0.01
+        same = a.proj.weight == b.proj.weight
+        assert same[:, :n].all() and same[:, n:].float().mean() < 0.01
+
+
+def test_trend():
+    """Without a trend z is 0; the statistic of two groups is that of the usual comparison of two proportions."""
+    assert statistics.trend([5, 5, 5], [10, 10, 10]) == (0, 1)
+    z, p = statistics.trend([3, 9], [20, 20])
+    pooled = 12 / 40
+    assert z == pytest.approx((9 / 20 - 3 / 20) / np.sqrt(pooled * (1 - pooled) * 2 / 20)) and p == pytest.approx(2 * stats.norm.sf(z))
+
+
+def test_weaker_attention_to_one_bit():
+    """The factor applies to the weights before they are normalized, and a factor of 1 leaves the network as it is."""
+    torch.manual_seed(3)
+    task, model = Boolean(BY_NAME["main_muon_s15"], "cpu"), Transformer(3, 17, 16, 2)
+    tokens, first = task.evaluation[0][:64], model.blocks[0]
+    position = task.positions[4][0]
+    x = model.tok_emb(tokens) + model.pos_emb.weight[None]
+    usual, before = inside.attention(first, x), model(tokens)
+    weaken(model, position, 1.0)
+    assert torch.allclose(model(tokens), before, atol=1e-6)
+    weaken(model, position, 0.1)
+    weak = inside.attention(first, x)
+    assert torch.allclose(weak[..., position], 0.1 * usual[..., position] / (1 - 0.9 * usual[..., position]))
+    assert torch.allclose(weak.sum(-1), torch.ones(64, 4))
+    weaken(model, position, 1e-30)
+    flipped = tokens.clone()
+    flipped[:, position] = 1 - flipped[:, position]
+    assert torch.allclose(model(flipped)[:, -1], model(tokens)[:, -1], atol=1e-6)  # the bit is hidden from the output
+
+
+@pytest.mark.parametrize("optimizer, factor", [("adamw", 1 - 0.001 * 0.5), ("muon", 1 - 0.02 * 0.5)])
+def test_weight_decay(optimizer, factor):
+    run = small(f"main_{optimizer}_attention_s15", decay=0.5)
+    model = Transformer(3, 17, run.width, run.layers)
+    freeze(model, run.frozen)
+    before = {n: p.detach().clone() for n, p in model.named_parameters()}
+    for p in model.parameters():
+        if p.requires_grad:
+            p.grad = torch.zeros_like(p)
+    for o in train.optimizers.build(model, run):
+        o.step()
+    now = dict(model.named_parameters())
+    assert torch.equal(now["blocks.0.qkv.weight"], before["blocks.0.qkv.weight"])
+    assert torch.allclose(now["blocks.0.fc1.weight"], factor * before["blocks.0.fc1.weight"])
+    assert torch.allclose(now["tok_emb.weight"], (1 - 0.001 * 0.5) * before["tok_emb.weight"])
+
+
+def test_initial_scale_of_queries_and_keys(monkeypatch):
+    monkeypatch.setattr("staircase.boolean.EVALUATION", 512)
+    seen = {}
+    monkeypatch.setattr(train.optimizers, "build", lambda model, run: seen.setdefault(run.qk_scale, [p.detach().clone() for p in model.parameters()]) and [])
+    for scale in (1.0, 8.0):
+        next(iter(train.train(small("main_muon_s15", qk_scale=scale), "cpu")))
+        log = train.train(small("main_muon_s15", qk_scale=scale), "cpu")
+        next(log), next(log)
+    names = [n for n, _ in Transformer(3, 17, 16, 2).named_parameters()]
+    for n, a, b in zip(names, seen[1.0], seen[8.0]):
+        if n.endswith("qkv.weight"):
+            assert torch.equal(b[:32], 8 * a[:32]) and torch.equal(b[32:], a[32:])
+        else:
+            assert torch.equal(a, b)

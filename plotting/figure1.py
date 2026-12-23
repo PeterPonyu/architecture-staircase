@@ -266,14 +266,8 @@ def draw(src):
         c.circle(X(t), Y(min(v, 1.0)), 3.0, fill="white", stroke=st.DEG[k], sw=1.5)
         ox, oy = {1: (0, 12.5), 2: (-7.5, 3.5), 3: (-7.5, 1.0), 4: (3.0, 12.5)}[k]
         c.text(X(t) + ox, Y(min(v, 1.0)) + oy, str(k), st.FS, st.INK, "middle")
-    c.text(
-        X(run.half(2, after=0)) - 14,
-        Y(abs(run.rho[2][run.steps.index(run.half(2, after=0))])) + 3.2,
-        "half-time",
-        st.FS_TICK,
-        st.INK,
-        "end",
-    )
+    c.text(pl + 3, Y(0.60), "half-learning", st.FS_TICK)
+    c.text(pl + 3, Y(0.47), "time", st.FS_TICK)
     c.line(pl, pt, pl, pb, st.AXIS, 0.8, cap="butt")
     # the same run as the rows of a raster
     rh, ry = 9.5, pb + 7

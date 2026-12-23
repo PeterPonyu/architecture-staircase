@@ -1,4 +1,4 @@
-"""Longer training, and separate optimizers for the attention and the MLP blocks (30 seeds of the main setting).
+"""Longer training, and separate optimizers for the attention and the MLP blocks in the main setting.
 
 A  correlation with the degree-4 term over 16,000 steps, one row per run, outcomes counted on the right
 B  share of runs that have reached 0.3 at this or an earlier evaluation; dashed: the unfrozen runs at step 4,000
@@ -8,50 +8,51 @@ D  share of Muon runs that acquire degree 4 by the learning rate of the attentio
 
 
 from analysis import statistics as AN
-from analysis.data import ARMS, PAIR, reached
+from analysis.data import ARMS, OPTS, PAIR, reached
 
 from . import style as st
 
 LAST = 16000
 
 
-def squares(fig, x, y, runs, cmap, s=0.088, gap=0.014, columns=10):
+def squares(fig, x, y, runs, cmap, s=0.065, gap=0.012, columns=15):
     """One square per run, the highest final correlation first."""
     for i, v in enumerate(sorted((r.top for r in runs), reverse=True)):
         q, j = divmod(i, columns)
-        fig._ov.add_patch(st.Rectangle((x + j * (s + gap), y + q * (s + gap)), s, s, fc=cmap(st.NORM(v)), ec=st.LINE, lw=0.25))
+        fig._ov.add_patch(st.Rectangle((x + j * (s + gap), y + q * (s + gap)), s, s, fc=cmap(st.NORM(v)), ec=st.MUTED, lw=0.35))
 
 
 def draw(src):
     long, arms = src.long, ("none", "attention")
-    left, side, w, h, v, y0 = 0.27, 0.28, 1.36, 0.92, 0.09, 0.62
+    left, side, w, h, v, y0 = 0.27, 0.28, 1.36, 0.70, 0.08, 0.62
+    low = y0 + 3 * h + 2 * v
     xB = left + 2 * (w + side) + 0.50
     wB = st.W - xB - 0.05
-    yC = y0 + 2 * h + v + 0.60
+    yC = low + 0.60
     fig = st.figure(yC + 1.90)
 
     # A: every run
     st.panel(fig, 0.0, 0.13, "A", "Longer training")
-    st.colourbar(fig, xB - 0.42, PAIR, w=0.80)
+    st.colourbar(fig, xB - 0.42, OPTS, w=0.80)
     st.panel(fig, xB - 0.32, 0.13, "B", "First reached")
     for j, a in enumerate(arms):
         x = left + j * (w + side)
         st.head(fig, x, 0.445, st.HEAD[a], f"{len(long['adamw'][a])} runs", frozen=ARMS[a])
-        for i, o in enumerate(PAIR):
+        for i, o in enumerate(OPTS):
             y = y0 + i * (h + v)
             ax = st.at(fig, x, y, w, h)
             st.raster(ax, o, st.rank_runs(long[o][a], 4), 4)
             st.steps_axis(ax, last=LAST, label=False, ticks=(0, 4000, LAST))
             ax.axvline(4000, color=st.INK, lw=0.8, ls=(0, (2.2, 1.8)))
             st.ends(ax)
-            if i == 0:
+            if i < 2:
                 ax.tick_params(labelbottom=False, bottom=False)
             st.outcomes(fig, o, x + w + 0.03, y, h, long[o][a], 4)
-        st.text(fig, x + w / 2, y0 + 2 * h + v + 0.29, "Training step", ha="center")
+        st.text(fig, x + w / 2, low + 0.29, "Training step", ha="center")
 
     # B: when each run first reached 0.3
     curves = []
-    for i, o in enumerate(PAIR):
+    for i, o in enumerate(OPTS):
         y = y0 + i * (h + v)
         st.named_up(fig, 0.13, y + h / 2, o)
         ax = st.at(fig, xB, y, wB, h)
@@ -65,7 +66,9 @@ def draw(src):
         ax.plot(4000, level, "o", ms=3.4, color=st.INK, zorder=7)
         ax.set(xlim=(0, LAST), ylim=(0, 1), yticks=[0, 0.5, 1], xticks=[0, 4000, LAST])
         ax.set_yticklabels(["0", "0.5", "1"])
-        ax.set_xticklabels(["0", "4,000", "16,000"] if i else [])
+        ax.get_yticklabels()[0].set_va("bottom")
+        ax.get_yticklabels()[-1].set_va("top")
+        ax.set_xticklabels(["0", "4,000", "16,000"] if i == 2 else [])
         ax.grid(axis="y", color=st.GRID, lw=0.6)
         st.ends(ax)
     x = xB
@@ -73,8 +76,8 @@ def draw(src):
         fig._ov.plot([x, x + 0.17], [0.445] * 2, lw=1.7, solid_capstyle="butt", **{"color": st.INK, **st.STYLE[a]})
         st.glyph(fig._ov, x + 0.30, 0.445, frozen=ARMS[a], s=0.070, gap=0.014)
         x += 0.62
-    st.text(fig, xB - 0.33, y0 + h + v / 2, "Share of runs", ha="center", va="center", rotation=90)
-    st.text(fig, xB + wB / 2, y0 + 2 * h + v + 0.29, "Training step", ha="center")
+    st.text(fig, xB - 0.33, (y0 + low) / 2, "Share of runs", ha="center", va="center", rotation=90)
+    st.text(fig, xB + wB / 2, low + 0.29, "Training step", ha="center")
 
     # C: optimizer of each kind of block
     st.panel(fig, 0.0, yC, "C", "Optimizer by block")
@@ -116,7 +119,7 @@ def draw(src):
     st.text(fig, x2 - 0.32, yD + hD / 2, "Share of runs", ha="center", va="center", rotation=90)
     st.text(fig, x2 + (st.W - x2 - 0.05) / 2, yD + hD + 0.36, "Muon rate of attention", ha="center")
 
-    st.table("3A", [r for o in PAIR for a in arms for r in st.long(long[o][a], (1, 2, 3, 4), optimizer=o, frozen=a)])
+    st.table("3A", [r for o in OPTS for a in arms for r in st.long(long[o][a], (1, 2, 3, 4), optimizer=o, frozen=a)])
     st.table("3B", curves)
     st.table("3C", cells)
     st.table("3D", points)

@@ -40,7 +40,8 @@ def forest(fig, rows, o, x, xa, wa, y0, rowh):
         st.dot(ax, p / n, i - 0.21, o, filled=False, ms=5.0, clip_on=False)
         st.dot(ax, q / m, i + 0.21, o, ms=5.6, clip_on=False, zorder=7)
         yy = y0 + (i + 0.5) * rowh + 0.042
-        st.text(fig, x, yy, label, st.FS_TICK)
+        again = label.endswith("new seeds")  # below the setting that is repeated
+        st.text(fig, x + 0.09 * again, yy, "new seeds" if again else label.replace("× ", "×"), st.FS_TICK)
         st.text(fig, xa + wa + 0.32, yy, f"{p} → {q}", st.FS_TICK, ha="center")
         st.text(fig, xa + wa + 0.86, yy, f"of {n}", st.FS_TICK, ha="right")
     ax.set(xlim=(0, 1), ylim=(len(rows) - 0.5, -0.5), yticks=[], xticks=[0, 0.5, 1])
@@ -52,7 +53,7 @@ def forest(fig, rows, o, x, xa, wa, y0, rowh):
 
 def draw(src):
     S = src.settings
-    rowh, y0 = 0.222, 0.23
+    rowh, y0 = 0.19, 0.23
     n = len(S["muon"])
     yC = y0 + n * rowh + 0.55
     left, gap, hC, vC = 0.52, 0.10, 0.60, 0.21
@@ -63,12 +64,11 @@ def draw(src):
     st.panel(fig, 2.82, 0.13, "B", "Muon")
     out = forest(fig, S["adamw"], "adamw", 0.0, 1.08, 0.72, y0, rowh)
     out += forest(fig, S["muon"], "muon", 2.82, 4.03, 0.80, y0, rowh)
-    yk = y0 + (n - 0.45) * rowh
     if len(S["adamw"]) <= n - 2:  # room below the shorter list
         st.marker_key(
             fig,
             0.0,
-            yk + 0.12,
+            y0 + len(S["adamw"]) * rowh + 0.56,
             [
                 ({"marker": "o", "ls": "none", "ms": 5.2, "mfc": "white", "mec": st.INK, "mew": 1.1}, "unfrozen"),
                 ({"marker": "o", "ls": "none", "ms": 5.2, "mfc": st.INK, "mec": st.INK}, "attention frozen"),
@@ -86,7 +86,9 @@ def draw(src):
     for i, o in enumerate(PAIR):
         y = y1 + i * (hC + vC)
         cells = dict(S[o])
-        cols = [f"rate {lr:g}" for lr in ((0.002, 0.004) if o == "adamw" else (0.01, 0.04))] + [
+        cols = [
+            "rate schedule",
+            f"rate {0.004 if o == 'adamw' else 0.04:g}",
             "four layers",
             "24 bits, width 256",
             "fifth degree",
@@ -110,6 +112,6 @@ def draw(src):
         st.named_up(fig, 0.085, y + hC / 2, o)
     st.text(fig, 0.235, y1 + hC + vC / 2, "Share of runs", ha="center", va="center", rotation=90)
     st.text(fig, left + (st.W - left) / 2, y1 + 2 * hC + vC + 0.30, "Training step", ha="center")
-    st.table("4AB", out)
-    st.table("4C", shown)
-    st.save(fig, "4")
+    st.table("5AB", out)
+    st.table("5C", shown)
+    st.save(fig, "5")

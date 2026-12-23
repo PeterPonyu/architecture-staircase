@@ -163,7 +163,7 @@ def draw(src):
     ax.set_xlabel("First / second", labelpad=2)
     for i, (a, b) in enumerate(PAIRS):
         st.text(fig, xd - 0.07, yD + 0.10 + (i + 0.5) * high / 3 + 0.045, f"{st.NAME[a]}, {st.NAME[b]}", st.FS_TICK, ha="right")
-    st.table("7A", [r for o in OPTS for r in st.long(fine[o], (1, 2, 3, 4), shown=shown, optimizer=o)])
+    st.table("8A", [r for o in OPTS for r in st.long(fine[o], (1, 2, 3, 4), shown=shown, optimizer=o)])
     st.table(
         "7BC",
         [
@@ -177,5 +177,5 @@ def draw(src):
             for r, q in zip(fine[o], order[o])
         ],
     )
-    st.table("7DE", effects)
-    st.save(fig, "7")
+    st.table("8DE", effects)
+    st.save(fig, "8")

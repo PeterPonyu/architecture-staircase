@@ -17,20 +17,18 @@ import json
 import math
 import sys
 import zlib
-from itertools import combinations
 
 import numpy as np
 from scipy import stats
 
-from .data import ACQUIRED, OPTS, PAIR, Runs
-from .data import BLOCKS as COMP
+from .data import ACQUIRED, OPTS, PAIR, PARTS, TWO, Runs
 
 ALPHA = 0.05
 SI_MARGIN = 1.5  # largest difference between mean staircase indices that counts as equivalent
 SPACING_MARGIN = math.log(2)  # the same for the logarithm of the ratio t3 / t2
 EARLY = 0.10  # largest share of runs that may have learned degree 2 by the first evaluation
 THRESHOLDS = (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45)  # other values for the final correlation of a learned term
-BOOT, SEED = 10_000, 146773
+BOOT, SEED = 10_000, 1
 PAIRS = (("adamw", "muon"), ("adamw", "sgdm"), ("muon", "sgdm"))
 
 
@@ -104,24 +102,6 @@ def firth_test(X, y, m, j):
     return float(full[0][j]), float(chi2), float(stats.chi2.sf(chi2, 1))
 
 
-def factorial(src):
-    """Log-odds of acquiring degree 4: effects of freezing single blocks and their interactions, with 95% intervals."""
-    out = {}
-    names = ["intercept", *COMP, *("x".join(c) for c in combinations(COMP, 2))]
-    for o in PAIR:
-        X, y, m = [], [], []
-        for _, frozen, runs in sorted(("".join(b for b in COMP if b in f) or "none", f, r) for f, r in src.blocks[o].items()):
-            x = [float(b in frozen) for b in COMP]
-            X.append([1.0, *x, *(x[i] * x[j] for i, j in combinations(range(4), 2))])
-            k, n = acquired(runs)
-            y.append(k)
-            m.append(n)
-        b, _, cov = firth(X, y, m)
-        se = 1.96 * np.sqrt(np.diag(cov))
-        out[o] = {"log_odds": {n: [float(v), float(v - s), float(v + s)] for n, v, s in zip(names, b, se)}}
-    return out
-
-
 def freezing_test(none, frozen):
     (a, n), (b, m) = acquired(none), acquired(frozen)
     return {"unfrozen": [a, n], "frozen": [b, m], "p": fisher(a, n, b, m), "change": newcombe(a, n, b, m)}
@@ -155,6 +135,147 @@ def further(src):
             for x, v in src.attention_rates.items()
         },
     }
+
+
+# ------------------------------------------------------------------ attention trained in part or for a part of the time
+
+
+def later(runs, others, label):
+    """Median step at which copying emerges in the runs divided by the median of the others, with a bootstrap 95% interval. Runs without
+    copying count as later than all evaluations."""
+    x, y = (np.array([np.inf if r.emergence is None else r.emergence for r in c], float) for c in (runs, others))
+    g = rng_for(label)
+    q = np.median(g.choice(x, (BOOT, len(x))), 1) / np.median(g.choice(y, (BOOT, len(y))), 1)
+    return (float(np.median(x) / np.median(y)), *map(float, np.percentile(q[~np.isnan(q)], [2.5, 97.5], method="nearest")))
+
+
+def trend(counts, sizes):
+    """Cochran-Armitage test for a trend of proportions over ordered groups with the scores 0, 1, 2, ..."""
+    k, n = np.asarray(counts, float), np.asarray(sizes, float)
+    x, p = np.arange(len(k)), k.sum() / n.sum()
+    z = (x * (k - n * p)).sum() / math.sqrt(p * (1 - p) * ((x * x * n).sum() - (x * n).sum() ** 2 / n.sum()))
+    return float(z), float(2 * stats.norm.sf(abs(z)))
+
+
+def schedule(src):
+    """Freezing one half of attention, or training attention only up to or from a step."""
+    out = {"parts": {}, "timing": {}}
+    for o in PAIR:
+        out["parts"][o] = {a: freezing_test(src.parts[o]["none"], src.parts[o][a]) for a in (*PARTS, "attention")}
+        out["timing"][o] = {}
+        for how, cells in src.timing[o].items():
+            n = {t: acquired(runs) for t, runs in cells.items()}
+            z, p = trend(*zip(*n.values()))
+            out["timing"][o][how] = {"acquired": {t: [*v, *wilson(*v)] for t, v in n.items()}, "z": z, "p": p}
+    return out
+
+
+def reset(src, at=4000):
+    """Attention that returns to its initial weights after `at` steps, against the same networks with trained attention: networks without
+    the degree-4 term at that step that have it at the end, networks that lose it, and exact McNemar tests for the former."""
+    out = {}
+    for o, arms in src.reset.items():
+        runs = [dict(zip(arms, r)) for r in zip(*arms.values())]
+        assert all(len({r.seed for r in x.values()}) == 1 for x in runs)
+        n = runs[0]["trained"].steps.index(at)
+        same = [all(np.array_equal(x["trained"].rho[k][: n + 1], r.rho[k][: n + 1]) for r in x.values() for k in r.degrees) for x in runs]
+        lacking = [{a: bool(r.top >= ACQUIRED) for a, r in x.items()} for x in runs if abs(x["trained"].rho[4][n]) < ACQUIRED]
+        having = [{a: bool(r.top >= ACQUIRED) for a, r in x.items()} for x in runs if abs(x["trained"].rho[4][n]) >= ACQUIRED]
+        tests = {}
+        for a in ("trained", "kept"):
+            more, fewer = sum(x["initial"] and not x[a] for x in lacking), sum(x[a] and not x["initial"] for x in lacking)
+            tests[a] = {"only after the reset": more, "only without it": fewer, "p": float(stats.binomtest(more, more + fewer).pvalue) if more + fewer else 1.0}
+        for t, p in zip(tests.values(), holm([t["p"] for t in tests.values()])):
+            t["p_holm"] = p
+        out[o] = {
+            "same networks up to the reset": [sum(same), len(same)],
+            "acquired later": {a: [sum(x[a] for x in lacking), len(lacking)] for a in arms},
+            "still acquired": {a: [sum(x[a] for x in having), len(having)] for a in arms},
+            "against the reset": tests,
+        }
+    return out
+
+
+def weak(src):
+    """Frozen attention that attends less to one bit of the degree-4 term."""
+    n = {x: acquired(runs) for x, runs in src.weak.items()}
+    z, p = trend(*zip(*n.values()))
+    first = {x: [src.shares[r.id][4].iloc[0].min() for r in runs if r.id in src.shares] for x, runs in src.weak.items()}
+    share = {x: float(np.median(v)) for x, v in first.items() if v}
+    return {"acquired": {x: [*v, *wilson(*v)] for x, v in n.items()}, "z": z, "p": p, "median share of the bit at the start": share}
+
+
+def input_length(src):
+    """Freezing attention with and without the six input bits that belong to no term, and the interaction of the two (Firth's regression)."""
+    out = {}
+    for o in PAIR:
+        cells = [(src.core[o], 0.0), (src.relevant[o], 1.0)]
+        rows = [([1.0, a, b, a * b], *acquired(c[arm])) for c, b in cells for arm, a in (("none", 0.0), ("attention", 1.0))]
+        X, k, n = (list(v) for v in zip(*rows))
+        b, chi2, p = firth_test(X, k, n, 3)
+        out[o] = {**freezing_test(cells[1][0]["none"], cells[1][0]["attention"]), "interaction": {"log_odds": b, "chi2": chi2, "p": p}}
+    return out
+
+
+def copying(src):
+    """Copying with frozen blocks: runs that reach a score of 0.5, and the median first step at which they do relative to unfrozen runs."""
+    none, out = src.induction["none"], {}
+    for a in ("attention", "mlp"):
+        for L, cells in src.induction[a].items():
+            for o, runs in cells.items():
+                label = f"copying {a} {L} {o}"
+                out[f"{a}, {L} tokens, {o}"] = {"reached": [sum(r.emergence is not None for r in runs), len(runs)], "ratio": later(runs, none[L][o], label)}
+    return out
+
+
+def bits(src, runs, early=200, limits=(0.0003, 0.01)):
+    """How many of the four bits of the degree-4 term reach the MLP blocks; the positions to which the heads of layers 0 and 1 attend, and the
+    share of the strongest bit before the first MLP block, at the start, early and at the end. The numbers of networks with four visible bits
+    at the end are also given for other limits of visibility, and the failed networks are counted by the number of bits they lack at the end."""
+    seen = {r.id: 4 * src.seen(r) for r in runs}
+    first = {r.id: next((t for t, v in zip(r.steps, abs(r.rho[4])) if v >= ACQUIRED), math.inf) for r in runs}
+    kept = [all(v == 4 for t, v in seen[r.id].items() if t < first[r.id]) for r in runs]
+    groups = {how: [r for r in runs if r.status == how] for how in ("acquired", "partial", "failed")}
+    when = {"start": 0, "early": early, "end": seen[runs[0].id].index[-1]}
+    attended = {k: np.median([src.attended[r.id].loc[s] for r in runs], axis=0) for k, s in when.items()}
+    return {
+        "median visible early": float(np.median([seen[r.id][early] for r in runs])),
+        "all visible until learned": [sum(kept), len(kept)],
+        "all visible at the end": {how: [sum(bool(seen[r.id].iloc[-1] == 4) for r in x), len(x)] for how, x in groups.items()},
+        "failed networks without 0 to 4 bits at the end": [sum(bool(seen[r.id].iloc[-1] == 4 - n) for r in groups["failed"]) for n in range(5)],
+        "other limits": {x: {how: sum(bool(src.shares[r.id][4].iloc[-1].min() >= x) for r in g) for how, g in groups.items()} for x in limits},
+        "attended positions": {k: x.round(3).tolist() for k, x in attended.items()},
+        "strongest bit, layer 0": {k: float(np.median([src.strongest[r.id][s] for r in runs])) for k, s in when.items()},
+    }
+
+
+def initial_weights(src):
+    """Freezing attention when the initial query and key weights are multiplied by a factor, and the bits that reach the MLP blocks. For
+    factor 1 these come from the networks with new seeds."""
+    new, out = src.replication, {}
+    for o in PAIR:
+        usual = {a: [r for r in src.core[o][a] if r.seed < 45] for a in TWO}
+        cells = {1: (usual, {"none": new.order[o], "attention": new.core[o]["attention"]}), **{x: (c, c) for x, c in src.scales[o].items()}}
+        out[o] = {x: {**freezing_test(c["none"], c["attention"]), "bits": {a: bits(src, inner[a]) for a in TWO}} for x, (c, inner) in cells.items()}
+    return out
+
+
+def visible(src, step=700):
+    """The bits that reach the MLP blocks, and what they say about the outcome."""
+    new = src.replication
+    out = {(o, "none"): bits(src, new.order[o]) for o in OPTS}
+    out |= {(o, "attention"): bits(src, (new if o in PAIR else src).core[o]["attention"]) for o in OPTS}
+    out |= {(o, a): bits(src, src.parts[o][a]) for o in PAIR for a in PARTS}
+    tests = {}
+    for o in PAIR:
+        open_ = [r for r in new.order[o] if abs(r.rho[4][r.steps.index(step)]) < 0.1]
+        x = np.array([src.shares[r.id][4].min(axis=1)[step] for r in open_])  # the weakest of the four bits
+        y = np.array([r.status == "acquired" for r in open_])
+        u = stats.mannwhitneyu(x[y], x[~y])
+        tests[o] = {"runs": [int(y.sum()), int((~y).sum())], "auc": float(u.statistic / y.sum() / (~y).sum()), "p": float(u.pvalue)}
+    for r, p in zip(tests.values(), holm([r["p"] for r in tests.values()])):
+        r["p_holm"] = p
+    return {**{", ".join(k): v for k, v in out.items()}, "weakest bit and outcome": tests}
 
 
 # ------------------------------------------------------------------ equivalence
@@ -293,5 +414,14 @@ def primary_tests(src):
 if __name__ == "__main__":
     data = Runs(*sys.argv[1:])
     pairs = {o: paired(c["none"], c["attention"]) for o, c in data.core.items()}
-    more = further(data) if data.long["muon"]["none"] else {}
-    print(json.dumps({**primary_tests(data), "main setting, paired by seed": pairs, **more}, indent=1))
+    more = {
+        "new seeds": primary_tests(data.replication),
+        "attention in part": schedule(data),
+        "reset": reset(data),
+        "one weak bit": weak(data),
+        "initial query and key weights": initial_weights(data),
+        "10 bits": input_length(data),
+        "copying": copying(data),
+        "bits": visible(data),
+    }
+    print(json.dumps({**primary_tests(data), "main setting, paired by seed": pairs, **further(data), **more}, indent=1))

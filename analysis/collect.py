@@ -2,13 +2,14 @@
 
   python -m analysis.collect results data
 
-Reads results/runs/*.jsonl and results/ablation/*.csv and writes to the folder data:
+Reads results/runs/*.jsonl, results/ablation/*.csv and results/inside/*.csv and writes to the folder data:
 
   boolean_runs.csv          one row per run of the Boolean task: settings, outcome and learning times
   boolean_training.csv.gz   error, fit and correlation with every term at every evaluation
   copying_runs.csv          one row per run of the copying task
   copying_training.csv.gz   accuracies at every evaluation
   ablation.csv.gz           effect of replacing the output of each block
+  inside.csv.gz             share of every input bit in the state before the MLP blocks, see staircase.inside
 """
 
 import csv
@@ -37,6 +38,13 @@ BOOLEAN = (
     "width",
     "layers",
     "frozen",
+    "start",
+    "stop",
+    "reset",
+    "weak",
+    "qk_scale",
+    "schedule",
+    "decay",
     "steps",
     "interval",
     "held_out",
@@ -65,6 +73,7 @@ COPYING = (
     "batch",
     "width",
     "layers",
+    "frozen",
     "steps",
     "interval",
     "emergence_step",
@@ -72,6 +81,8 @@ COPYING = (
     "components",
     "seconds",
 )
+
+INSIDE = tuple(f"{x}_{j}" for x in ("share", "positions") for j in (0, 1))
 
 
 def g(x, digits=9):
@@ -107,6 +118,13 @@ def boolean_rows(head, records, end):
         run["width"],
         run["layers"],
         run["frozen"],
+        run.get("start") or "",
+        run.get("stop") or "",
+        run.get("reset") or "",
+        run.get("weak", 1.0),
+        run.get("qk_scale", 1.0),
+        run.get("schedule", "constant"),
+        run.get("decay", 0.0),
         run["steps"],
         run["interval"],
         int(run["held_out"]),
@@ -139,6 +157,7 @@ def copying_rows(head, records, end):
         run["batch"],
         run["width"],
         run["layers"],
+        run["frozen"],
         run["steps"],
         run["interval"],
         emergence,
@@ -177,12 +196,17 @@ def main(results, out):
             v = [x.get(f"degree_{k}") for k in ALL]
             digits = 9 if x["replacement"] in ("none", "mean") else 12
             ablation.append([path.stem, x["step"], x["replacement"], x["block"], *(g(float(q), digits) if q else "" for q in v)])
+    inside = []
+    for path in sorted((results / "inside").glob("*.csv"), key=lambda p: order[p.stem]):
+        for x in csv.DictReader(open(path)):
+            inside.append([path.stem, x["step"], x["bit"], x["term"], *(f"{float(x[c]):.4g}" for c in INSIDE)])
     out.mkdir(parents=True, exist_ok=True)
     write(out / "boolean_runs.csv", BOOLEAN, tables["boolean"][0])
     write(out / "boolean_training.csv.gz", ("run", "step", "mse", "fit", *(f"correlation_{k}" for k in ALL)), tables["boolean"][1])
     write(out / "copying_runs.csv", COPYING, tables["copying"][0])
     write(out / "copying_training.csv.gz", ("run", "step", "repeated", "first", "share"), tables["copying"][1])
     write(out / "ablation.csv.gz", ("run", "step", "replacement", "block", *(f"degree_{k}" for k in ALL)), ablation)
+    write(out / "inside.csv.gz", ("run", "step", "bit", "term", *INSIDE), inside)
 
 
 if __name__ == "__main__":

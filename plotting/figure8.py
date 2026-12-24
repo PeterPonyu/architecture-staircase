@@ -165,7 +165,7 @@ def draw(src):
         st.text(fig, xd - 0.07, yD + 0.10 + (i + 0.5) * high / 3 + 0.045, f"{st.NAME[a]}, {st.NAME[b]}", st.FS_TICK, ha="right")
     st.table("8A", [r for o in OPTS for r in st.long(fine[o], (1, 2, 3, 4), shown=shown, optimizer=o)])
     st.table(
-        "7BC",
+        "8BC",
         [
             {
                 "optimizer": o,
